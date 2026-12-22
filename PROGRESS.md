@@ -1,26 +1,29 @@
 # Simulated Trading System
 
-**Updated 2026-12-21** · **Day 0 in progress** · **Next milestone: one logged SPY paper order**
+**Updated 2026-12-22** · **Day 0 complete** · **Next milestone: one logged SPY paper order**
 
 Build a system that makes the same trading decisions in a backtest and an IBKR paper account. The first demonstration is one manual run. The final demonstration is five consecutive trading days of unattended operation with reconciliation records. Profitability is outside the acceptance criteria.
 
 ## Start here
 
-**Next task** — Make the account check safe to test offline. The current [connection script](check_connection.py) calls `connect()` before checking the account, prints account IDs, and relies on an `assert` that passes for an empty list. No paper session or order has been verified in this review.
+**Next task** — Build the smallest manual run (Stage 1), for SPY only.
 
-1. Require an explicit paper account ID beginning with `DU` before connecting. After connecting, reject an empty account list, a mismatch or any non-paper account. Use explicit checks, redact identifiers and always disconnect.
-2. Use a fake broker to test missing, non-paper, empty, mixed, mismatched and valid accounts. Prove that invalid configuration prevents connection and that failed checks prevent orders.
-3. Once those tests pass, verify read-only access to the local paper Gateway. Confirm account value and a timestamped SPY quote. Record a redacted result here. Keep order submission separate from this check.
+1. Read SPY daily bars and calculate the 200-session moving-average signal in a pure function that receives data only through session *t*.
+2. Reuse `connect_paper` from the [connection check](check_connection.py) for account verification. It connects read-only, so order submission needs a separate, explicit path.
+3. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
+4. For an authorized paper test, submit one SPY share and match it to one log entry.
 
 ## What is verified
 
 | Status | Evidence in this checkout |
 | --- | --- |
 | Complete | Git repository on `main`. At review, local `HEAD` and the cached `origin/main` both pointed to `e4d4791`. |
-| Complete | Python 3.13.7 virtual environment. All 32 pins in [requirements.txt](requirements.txt) match installed package metadata, including `ib_async`, `yfinance` and `pytest`. A clean install remains untested. |
-| Complete | [.gitignore](.gitignore) covers local secrets and virtual environments. Neither is tracked. The local [agent rules](AGENTS.md) specify paper trading only. |
-| In progress | The connection script parses as Python. The account checks above, Gateway access, market data and a paper fill still need evidence. |
-| Pending | The checkout contains no strategy, backtest engine, order ledger, test suite, CI workflow or deployment configuration. |
+| Complete | Python 3.13.7 virtual environment. All 32 pins in [requirements.txt](requirements.txt) match installed package metadata, including `ib_async`, `yfinance` and `pytest`. A clean install into a new virtual environment passed `pip check` and the test suite on 2026-12-22. |
+| Complete | [.gitignore](.gitignore) covers local secrets, virtual environments and the data cache directory `/.cache/`. None is tracked. The local [agent rules](AGENTS.md) specify paper trading only. |
+| Complete | The [connection check](check_connection.py) validates the account before and after connecting, redacts identifiers and always disconnects. 11 offline tests pass. |
+| Complete | Read-only paper Gateway access, account value and a delayed SPY quote (2026-12-22). |
+| Pending | A paper order and fill. |
+| Pending | The checkout contains no strategy, backtest engine, order ledger, CI workflow or deployment configuration. |
 
 ## Six milestones
 
@@ -41,7 +44,7 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 
 ### Week 1 · Data, strategy and backtesting
 
-- [ ] **D0 — Finish setup.** Verify the paper Gateway and SPY quote as above. Exclude the data cache from Git and confirm a clean dependency install.
+- [x] **D0 — Finish setup.** Verify the paper Gateway and SPY quote. Exclude the data cache from Git and confirm a clean dependency install.
 - [ ] **D1 — Daily bars.** Implement `PriceSource` with yfinance and SQLite. A second identical request works offline. Tests reject missing sessions, nonpositive prices and unordered dates.
 - [ ] **D2 — Strategy.** Hold SPY only when its close is strictly above its 200-session moving average. Otherwise hold cash. Pass only data through session *t* into the signal. Altering later bars must leave that signal unchanged.
 - [ ] **D3 — Orders and costs.** Convert targets to whole shares without negative cash. Model configured commissions and 2 bps of slippage per trade. Verify next-session opening fills against a hand-calculated example.
@@ -70,6 +73,8 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 
 **Open design question** — A move from cash to a full SPY position can exceed the single-order limit. Define the initial position size before the first order. Keep the risk limit in force.
 
+**Open design question** — The paper account's base currency is CAD and SPY trades in USD. Convert net asset value to USD before sizing orders and applying risk limits, and decide how USD purchases are funded.
+
 **Later strategy extension** — After Stage 3, evaluate SPY, QQQ, TLT and GLD with the same trend filter, 20-session inverse-volatility weights, a 10% annualized volatility target, no leverage and a rebalance threshold above 5 percentage points.
 
 ### Failure drills
@@ -83,10 +88,19 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 
 ## Development history
 
+### 2026-12-22 · Day 0 completed
+
+- **Change** — Rewrote `check_connection.py` and added `tests/test_check_connection.py`. Added `/.cache/` to `.gitignore`; a plain `data/` rule would also have ignored the planned `src/trader/data/` package.
+- **Issue and cause** — The old script connected before checking the account, printed account IDs, and used an `assert` that passes for an empty list.
+- **Solution** — An invalid `IB_ACCOUNT` now prevents connection. Empty, non-paper, mixed or mismatched Gateway accounts raise an error and disconnect. The connection is read-only and fetches no account data before verification.
+- **Verification** — `python -m pytest -q`: 11 passed. `python check_connection.py` at 08:06 UTC: paper account `DU***` verified, net liquidation returned in CAD, SPY last 730.10 (delayed). The time shown is when the quote was received, not when the trade occurred. No order was submitted.
+- **Remaining** — The order path does not exist yet, so "failed checks prevent orders" must be tested when it is added.
+- **Next** — Stage 1 manual run, as described under Start here.
+
 ### 2026-12-21 · Setup review
 
 Compared the local checkout with the *Two-Week Implementation Manual for the Paper Trading System* (2026-12-08). Pages 1–2 define the milestones and acceptance criteria, pages 3–6 the architecture and daily plan, and pages 7–11 the safeguards, tests and drills.
 
-Checked Git references, tracked paths, dependency metadata and Python syntax. No broker connection, order, automated test run or deployment was performed. The next change is the offline account check above.
+Checked Git references, tracked paths, dependency metadata and Python syntax. No broker connection, order, automated test run or deployment was performed. The next change was the offline account check, completed on 2026-12-22.
 
 For each new entry, record the date, change, verification result, remaining issue and next action. Keep the newest entry first and redact account identifiers and credentials.
