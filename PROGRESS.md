@@ -1,6 +1,6 @@
 # Simulated Trading System
 
-**Updated 2026-12-22** · **Day 0 complete** · **Next milestone: one logged SPY paper order**
+**Updated 2026-12-22** · **SPY signal verified offline** · **Next milestone: one logged SPY paper order**
 
 Build a system that makes the same trading decisions in a backtest and an IBKR paper account. The first demonstration is one manual run. The final demonstration is five consecutive trading days of unattended operation with reconciliation records. Profitability is outside the acceptance criteria.
 
@@ -8,7 +8,7 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 
 **Next task** — Build the smallest manual run (Stage 1), for SPY only.
 
-1. Read SPY daily bars and calculate the 200-session moving-average signal in a pure function that receives data only through session *t*.
+1. Pass validated closes from [daily_bars.py](daily_bars.py) through the decision date to [should_hold_spy](strategy.py). Log the date, close and decision. Keep logging and order submission outside the signal function.
 2. Reuse `connect_paper` from the [connection check](check_connection.py) for account verification. It connects read-only, so order submission needs a separate, explicit path.
 3. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
 4. For an authorized paper test, submit one SPY share and match it to one log entry.
@@ -22,8 +22,10 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 | Complete | [.gitignore](.gitignore) covers local secrets, virtual environments and the data cache directory `/.cache/`. None is tracked. The local [agent rules](AGENTS.md) specify paper trading only. |
 | Complete | The [connection check](check_connection.py) validates the account before and after connecting, redacts identifiers and always disconnects. 11 offline tests pass. |
 | Complete | Read-only paper Gateway access, account value and a delayed SPY quote (2026-12-22). |
+| Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated. 12 offline tests pass. |
 | Pending | A paper order and fill. |
-| Pending | The checkout contains no strategy, backtest engine, order ledger, CI workflow or deployment configuration. |
+| Complete | The [SPY signal](strategy.py) compares the latest close with the 200-session simple moving average. All 7 [strategy tests](tests/test_strategy.py) pass. |
+| Pending | Decision logging, a backtest engine, an order ledger, CI and deployment. |
 
 ## Six milestones
 
@@ -46,7 +48,7 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 
 - [x] **D0 — Finish setup.** Verify the paper Gateway and SPY quote. Exclude the data cache from Git and confirm a clean dependency install.
 - [ ] **D1 — Daily bars.** Implement `PriceSource` with yfinance and SQLite. A second identical request works offline. Tests reject missing sessions, nonpositive prices and unordered dates.
-- [ ] **D2 — Strategy.** Hold SPY only when its close is strictly above its 200-session moving average. Otherwise hold cash. Pass only data through session *t* into the signal. Altering later bars must leave that signal unchanged.
+- [ ] **D2 — Strategy.** Hold SPY only when its close is strictly above its 200-session moving average. Otherwise hold cash. Pass only data through session *t* into the signal. Altering later bars must leave that signal unchanged. The signal is done; a committed look-ahead test is still needed with the backtest loop.
 - [ ] **D3 — Orders and costs.** Convert targets to whole shares without negative cash. Model configured commissions and 2 bps of slippage per trade. Verify next-session opening fills against a hand-calculated example.
 - [ ] **D4 — Report.** The planned command `trader backtest --start 2015-01-01` produces an equity curve, SPY buy-and-hold comparison, annualized return, volatility, Sharpe ratio, maximum drawdown and turnover.
 - [ ] **D5 — Robustness.** Compare 150/200/250-session averages and 3/5/10 percentage-point rebalance thresholds. Show 2022 separately. Document assumptions, limitations and reproduction commands. Tag `v0.1` after CI passes.
@@ -87,6 +89,20 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 - [ ] The kill switch prevents submission.
 
 ## Development history
+
+### 2026-12-22 · Stage 1 SPY signal
+
+- **Change** — Implemented `should_hold_spy` in `strategy.py`. Fewer than 200 closes raise `ValueError`. The last 200 sessions include the decision day. Only a close strictly above their mean returns `True`.
+- **Rounding** — A pandas mean of 200 identical closes of 731.48 rounded down to 731.4799999999999 locally. Using `statistics.mean` kept that flat series at 731.48 and avoided a false hold signal.
+- **Verification** — All 7 existing strategy tests and all 30 project tests passed offline. Additional one-off checks covered flat prices, adjacent floats and 601 rolling windows against an integer reference. Changing future bars left the signal unchanged when the caller passed `history.loc[:t]`.
+- **Next** — Integrate the signal with validated daily closes and log each decision. The caller must enforce the date cutoff. D1 cache and data checks remain open. No broker connection or order was involved.
+
+### 2026-12-22 · Stage 1: SPY daily closes
+
+- **Change** — Added `daily_bars.py` and `tests/test_daily_bars.py`. Closes are adjusted for dividends and splits. Today's bar is ignored until 17:00 New York time. History starts on 2014-01-01, so the 200-session average is available when a backtest starts in 2015.
+- **Verification** — `python -m pytest -q`: 23 passed. `python daily_bars.py`: 3262 completed sessions from 2014-01-02 to 2026-12-21, close 731.48.
+- **Remaining** — No SQLite cache, missing-session check or staleness check yet, so D1 stays open.
+- **Next** — The signal function, written by the project owner.
 
 ### 2026-12-22 · Day 0 completed
 
