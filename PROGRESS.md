@@ -8,21 +8,20 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 
 **Next task** — Prepare the one-share SPY paper test (Stage 1).
 
-1. Reject stale prices: compare the last bar with the last completed session on an exchange calendar. [manual_run.py](manual_run.py) currently records the session date but cannot detect a missing latest bar.
+1. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
 2. Reuse `connect_paper` from the [connection check](check_connection.py) for account verification. It connects read-only, so order submission needs a separate, explicit path.
-3. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
-4. For an authorized paper test, submit one SPY share and match it to one log entry.
+3. For an authorized paper test, submit one SPY share and match it to one log entry.
 
 ## What is verified
 
 | Status | Evidence in this checkout |
 | --- | --- |
 | Complete | Git repository on `main`. At review, local `HEAD` and the cached `origin/main` both pointed to `e4d4791`. |
-| Complete | Python 3.13.7 virtual environment. All 32 pins in [requirements.txt](requirements.txt) match installed package metadata, including `ib_async`, `yfinance` and `pytest`. A clean install into a new virtual environment passed `pip check` and the test suite on 2026-12-22. |
+| Complete | Python 3.13.7 virtual environment. All 36 pins in [requirements.txt](requirements.txt) match installed package metadata, including `ib_async`, `yfinance` and `pytest`. A clean install into a new virtual environment passed `pip check` and the test suite on 2026-12-23. |
 | Complete | [.gitignore](.gitignore) covers local secrets, virtual environments and the data cache directory `/.cache/`. None is tracked. The local [agent rules](AGENTS.md) specify paper trading only. |
 | Complete | The [connection check](check_connection.py) validates the account before and after connecting, redacts identifiers and always disconnects. 11 offline tests pass. |
 | Complete | Read-only paper Gateway access, account value and a delayed SPY quote (2026-12-22). |
-| Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated. 12 offline tests pass. |
+| Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated, including against the NYSE calendar. 22 offline tests pass. |
 | Pending | A paper order and fill. |
 | Complete | The [SPY signal](strategy.py) compares the latest close with the 200-session simple moving average. All 7 [strategy tests](tests/test_strategy.py) pass. |
 | Complete | The [manual run](manual_run.py) logs one line per run and submits no orders. 7 offline tests pass. |
@@ -91,14 +90,21 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 
 ## Development history
 
+### 2026-12-23 · Stage 1 trading-calendar check
+
+- **Change** — Added `validate_sessions` to `daily_bars.py`, using `exchange_calendars` (named in the manual). Closes must match every completed NYSE session since 2014-01-01. An absent latest bar, a gap or a bar on a holiday is rejected with its date. `requirements.txt` gains four pins and is now UTF-8 instead of UTF-16, so Git can show its changes.
+- **Verification** — `python -m pytest -q`: 47 passed, also in a clean virtual environment. All 3262 real sessions through 2026-12-21 match the calendar. A real run at 08:24 UTC still logged `rejected`, because Yahoo had not filled in the 2026-12-22 close.
+- **Remaining** — D1 still needs the `PriceSource` interface and SQLite cache.
+- **Next** — Decide the position size and CAD/USD treatment, then prepare the one-share paper test.
+
 ### 2026-12-23 · Stage 1 manual run without orders
 
 - **Change** — Added `manual_run.py` and `tests/test_manual_run.py`. Each run appends one JSON line to `logs/decisions.jsonl`, which Git ignores. A valid run records the session, close, average and target. Rejected data and unexpected errors record a reason and no target.
 - **Issue and cause** — Yahoo Finance returned the 2026-12-22 bar without a close, so price validation failed. The error did not name the date.
 - **Solution** — Keep rejecting the series, because dropping the bar would present an older signal as current. The error now names the date. Rerun after Yahoo fills in the close.
 - **Verification** — `python -m pytest -q`: 37 passed. A real run at 07:48 UTC logged `rejected` for 2026-12-22. A real-data run with the clock set to 2026-12-22 08:00 UTC logged session 2026-12-21, close 731.48, average 731.8802 and target `CASH`.
-- **Remaining** — If Yahoo omits the latest bar entirely, the run uses the previous session without a warning. This must be fixed before any order.
-- **Next** — Add the stale-data check, then the one-share paper test.
+- **Remaining** — If Yahoo omits the latest bar entirely, the run uses the previous session without a warning. Fixed later the same day by the trading-calendar check.
+- **Next** — The stale-data check, completed on the same day.
 
 ### 2026-12-22 · Stage 1 SPY signal
 

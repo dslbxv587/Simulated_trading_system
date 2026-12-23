@@ -2,9 +2,10 @@
 
 import math
 import sys
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+import exchange_calendars
 import yfinance as yf
 
 SYMBOL = "SPY"
@@ -20,16 +21,20 @@ class PriceDataError(RuntimeError):
     """The downloaded prices are not safe to use."""
 
 
-def completed_closes(closes, now):
-    """Drop today's bar while the session may still be in progress.
+def last_completed_date(now):
+    """Return the latest calendar date whose bar should be final.
 
-    `now` must be timezone-aware.
+    `now` must be timezone-aware. The date may be a weekend or a holiday.
     """
     now = now.astimezone(MARKET_TIMEZONE)
-    dates = closes.index.date
     if now.time() < BAR_READY_TIME:
-        return closes[dates < now.date()]
-    return closes[dates <= now.date()]
+        return now.date() - timedelta(days=1)
+    return now.date()
+
+
+def completed_closes(closes, now):
+    """Drop today's bar while the session may still be in progress."""
+    return closes[closes.index.date <= last_completed_date(now)]
 
 
 def validate_closes(closes):
@@ -43,6 +48,22 @@ def validate_closes(closes):
             raise PriceDataError(f"Missing or invalid close on {date:%Y-%m-%d}.")
 
 
+def validate_sessions(closes, start, now):
+    """Require exactly one close for every completed NYSE session since `start`."""
+    calendar = exchange_calendars.get_calendar("XNYS")
+    sessions = calendar.sessions_in_range(start, last_completed_date(now).isoformat())
+    expected = set(sessions.date)
+    actual = set(closes.index.date)
+    missing = expected - actual
+    if missing:
+        raise PriceDataError(
+            f"Missing {len(missing)} trading session(s), latest {max(missing)}."
+        )
+    unexpected = actual - expected
+    if unexpected:
+        raise PriceDataError(f"Unexpected close on {max(unexpected)}, not a session.")
+
+
 def fetch_spy_closes(now=None):
     """Return dividend- and split-adjusted closes, oldest first."""
     now = now or datetime.now(MARKET_TIMEZONE)
@@ -53,6 +74,7 @@ def fetch_spy_closes(now=None):
         raise PriceDataError("Yahoo Finance returned no SPY data.")
     closes = completed_closes(bars["Close"], now)
     validate_closes(closes)
+    validate_sessions(closes, HISTORY_START, now)
     return closes
 
 
