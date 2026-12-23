@@ -41,7 +41,7 @@ def test_too_few_sessions_are_rejected():
 def test_invalid_prices_are_rejected(bad):
     closes = make_closes()
     closes.iloc[50] = bad
-    with pytest.raises(PriceDataError):
+    with pytest.raises(PriceDataError, match=f"{closes.index[50]:%Y-%m-%d}"):
         validate_closes(closes)
 
 

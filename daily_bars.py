@@ -38,8 +38,9 @@ def validate_closes(closes):
         raise PriceDataError(f"Need {MIN_SESSIONS} daily closes, got {len(closes)}.")
     if not (closes.index.is_monotonic_increasing and closes.index.is_unique):
         raise PriceDataError("Dates must be unique and in ascending order.")
-    if any(not math.isfinite(close) or close <= 0 for close in closes):
-        raise PriceDataError("Every close must be a positive number.")
+    for date, close in closes.items():
+        if not math.isfinite(close) or close <= 0:
+            raise PriceDataError(f"Missing or invalid close on {date:%Y-%m-%d}.")
 
 
 def fetch_spy_closes(now=None):
