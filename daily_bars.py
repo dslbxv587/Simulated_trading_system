@@ -3,10 +3,14 @@
 import math
 import sys
 from datetime import datetime, time, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import exchange_calendars
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
+
+from price_cache import load_closes, save_closes
 
 SYMBOL = "SPY"
 MIN_SESSIONS = 200
@@ -15,6 +19,7 @@ HISTORY_START = "2014-01-01"
 MARKET_TIMEZONE = ZoneInfo("America/New_York")
 # Today's bar is ignored until an hour after the regular close.
 BAR_READY_TIME = time(17, 0)
+CACHE_PATH = Path(__file__).parent / ".cache" / "prices.sqlite"
 
 
 class PriceDataError(RuntimeError):
@@ -64,17 +69,43 @@ def validate_sessions(closes, start, now):
         raise PriceDataError(f"Unexpected close on {max(unexpected)}, not a session.")
 
 
-def fetch_spy_closes(now=None):
-    """Return dividend- and split-adjusted closes, oldest first."""
-    now = now or datetime.now(MARKET_TIMEZONE)
-    bars = yf.Ticker(SYMBOL).history(
-        start=HISTORY_START, interval="1d", auto_adjust=True
-    )
-    if bars.empty:
-        raise PriceDataError("Yahoo Finance returned no SPY data.")
-    closes = completed_closes(bars["Close"], now)
+def checked_closes(closes, now):
+    """Return the completed closes only if every check passes."""
+    closes = completed_closes(closes, now)
     validate_closes(closes)
     validate_sessions(closes, HISTORY_START, now)
+    return closes
+
+
+def download_closes():
+    try:
+        bars = yf.Ticker(SYMBOL).history(
+            start=HISTORY_START, interval="1d", auto_adjust=True
+        )
+    except YFRateLimitError as error:
+        raise PriceDataError(
+            "Yahoo Finance is limiting requests. Try again in an hour or two."
+        ) from error
+    if bars.empty:
+        raise PriceDataError("Yahoo Finance returned no SPY data.")
+    return bars["Close"]
+
+
+def fetch_spy_closes(now=None):
+    """Return dividend- and split-adjusted closes, oldest first.
+
+    Saved closes are used only if they pass the same checks as a download,
+    including the check that the latest completed session is present.
+    """
+    now = now or datetime.now(MARKET_TIMEZONE)
+    saved = load_closes(CACHE_PATH, MARKET_TIMEZONE)
+    if saved is not None:
+        try:
+            return checked_closes(saved, now)
+        except PriceDataError:
+            pass  # Out of date or incomplete, so download again.
+    closes = checked_closes(download_closes(), now)
+    save_closes(closes, CACHE_PATH)
     return closes
 
 

@@ -16,6 +16,11 @@ from daily_bars import (
 )
 
 
+@pytest.fixture(autouse=True)
+def temporary_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(daily_bars, "CACHE_PATH", tmp_path / "cache" / "prices.sqlite")
+
+
 def make_closes(count=200, end="2026-12-21"):
     dates = pd.bdate_range(end=end, periods=count, tz=MARKET_TIMEZONE)
     return pd.Series([100.0 + i for i in range(count)], index=dates)
@@ -132,3 +137,60 @@ def test_fetch_rejects_an_absent_latest_bar(monkeypatch):
     assert len(daily_bars.fetch_spy_closes(new_york(22, 12))) >= 200
     with pytest.raises(PriceDataError, match="latest 2026-12-22"):
         daily_bars.fetch_spy_closes(new_york(22, 17))
+
+
+@pytest.fixture
+def yahoo(monkeypatch):
+    """A fake Yahoo Finance that counts requests."""
+
+    class Yahoo:
+        requests = 0
+        closes = make_session_closes("2026-12-21") + 0.123456789
+        error = None
+
+        def __init__(self, symbol):
+            pass
+
+        def history(self, **kwargs):
+            Yahoo.requests += 1
+            if Yahoo.error:
+                raise Yahoo.error
+            return pd.DataFrame({"Close": Yahoo.closes})
+
+    monkeypatch.setattr(daily_bars.yf, "Ticker", Yahoo)
+    monkeypatch.setattr(daily_bars, "HISTORY_START", START)
+    return Yahoo
+
+
+def test_second_run_is_offline_and_identical(yahoo):
+    first = daily_bars.fetch_spy_closes(new_york(22, 12))
+    yahoo.error = ConnectionError("offline")
+    second = daily_bars.fetch_spy_closes(new_york(22, 13))
+    assert yahoo.requests == 1
+    pd.testing.assert_series_equal(
+        first, second, check_names=False, check_freq=False, check_index_type=False
+    )
+
+
+def test_new_session_downloads_again_and_replaces_old_prices(yahoo):
+    daily_bars.fetch_spy_closes(new_york(22, 12))
+    yahoo.closes = make_session_closes("2026-12-22") * 0.5
+    closes = daily_bars.fetch_spy_closes(new_york(22, 17))
+    assert yahoo.requests == 2
+    assert daily_bars.fetch_spy_closes(new_york(22, 18)).equals(closes)
+    assert yahoo.requests == 2
+    assert set(closes) == {50.0}
+
+
+def test_old_cache_is_never_used_when_the_download_fails(yahoo):
+    daily_bars.fetch_spy_closes(new_york(22, 12))
+    yahoo.error = daily_bars.YFRateLimitError()
+    with pytest.raises(PriceDataError, match="limiting requests"):
+        daily_bars.fetch_spy_closes(new_york(22, 17))
+
+
+def test_rejected_download_is_not_saved(yahoo):
+    yahoo.closes.iloc[-1] = float("nan")
+    with pytest.raises(PriceDataError, match="2026-12-21"):
+        daily_bars.fetch_spy_closes(new_york(22, 12))
+    assert not daily_bars.CACHE_PATH.exists()

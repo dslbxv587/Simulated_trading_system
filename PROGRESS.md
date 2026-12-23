@@ -21,7 +21,7 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 | Complete | [.gitignore](.gitignore) covers local secrets, virtual environments and the data cache directory `/.cache/`. None is tracked. The local [agent rules](AGENTS.md) specify paper trading only. |
 | Complete | The [connection check](check_connection.py) validates the account before and after connecting, redacts identifiers and always disconnects. 11 offline tests pass. |
 | Complete | Read-only paper Gateway access, account value and a delayed SPY quote (2026-12-22). |
-| Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated, including against the NYSE calendar. 22 offline tests pass. |
+| Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated, including against the NYSE calendar. A [SQLite cache](price_cache.py) makes later runs for the same session work offline. 26 offline tests pass. |
 | In progress | The [one-share paper order](paper_order.py) passes 24 offline tests. No order has been sent and no fill is verified. |
 | Complete | The [SPY signal](strategy.py) compares the latest close with the 200-session simple moving average. All 7 [strategy tests](tests/test_strategy.py) pass. |
 | Complete | The [manual run](manual_run.py) logs one line per run and submits no orders. 7 offline tests pass. |
@@ -89,6 +89,13 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 - [ ] The kill switch prevents submission.
 
 ## Development history
+
+### 2026-12-23 · Local price cache
+
+- **Issue and cause** — A manual run failed with `YFRateLimitError`. Every run downloaded the full history again, so repeated runs could reach Yahoo's request limit.
+- **Solution** — Added `price_cache.py`. A validated download is saved to `.cache/prices.sqlite` and reused until the next session completes. Saved prices must pass the same checks as a download, so old prices are never used as current. A rate limit is now logged as `rejected` with advice to wait.
+- **Verification** — `python -m pytest -q`: 75 passed. With real data through 2026-12-21, one download and one cache-only read returned the same 3262 dates and closes.
+- **Remaining** — At 10:44 UTC Yahoo still had no close for 2026-12-22. Rejected data is not saved, so each rerun downloads again until Yahoo is complete. IBKR daily bars (D6) would provide a second source. D1 still needs the `PriceSource` interface.
 
 ### 2026-12-23 · Stage 1 one-share order script
 
