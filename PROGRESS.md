@@ -1,14 +1,14 @@
 # Simulated Trading System
 
-**Updated 2026-12-22** · **SPY signal verified offline** · **Next milestone: one logged SPY paper order**
+**Updated 2026-12-23** · **Manual run logs decisions without orders** · **Next milestone: one logged SPY paper order**
 
 Build a system that makes the same trading decisions in a backtest and an IBKR paper account. The first demonstration is one manual run. The final demonstration is five consecutive trading days of unattended operation with reconciliation records. Profitability is outside the acceptance criteria.
 
 ## Start here
 
-**Next task** — Build the smallest manual run (Stage 1), for SPY only.
+**Next task** — Prepare the one-share SPY paper test (Stage 1).
 
-1. Pass validated closes from [daily_bars.py](daily_bars.py) through the decision date to [should_hold_spy](strategy.py). Log the date, close and decision. Keep logging and order submission outside the signal function.
+1. Reject stale prices: compare the last bar with the last completed session on an exchange calendar. [manual_run.py](manual_run.py) currently records the session date but cannot detect a missing latest bar.
 2. Reuse `connect_paper` from the [connection check](check_connection.py) for account verification. It connects read-only, so order submission needs a separate, explicit path.
 3. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
 4. For an authorized paper test, submit one SPY share and match it to one log entry.
@@ -25,7 +25,8 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 | Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated. 12 offline tests pass. |
 | Pending | A paper order and fill. |
 | Complete | The [SPY signal](strategy.py) compares the latest close with the 200-session simple moving average. All 7 [strategy tests](tests/test_strategy.py) pass. |
-| Pending | Decision logging, a backtest engine, an order ledger, CI and deployment. |
+| Complete | The [manual run](manual_run.py) logs one line per run and submits no orders. 7 offline tests pass. |
+| Pending | A backtest engine, an order ledger, CI and deployment. |
 
 ## Six milestones
 
@@ -89,6 +90,15 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 - [ ] The kill switch prevents submission.
 
 ## Development history
+
+### 2026-12-23 · Stage 1 manual run without orders
+
+- **Change** — Added `manual_run.py` and `tests/test_manual_run.py`. Each run appends one JSON line to `logs/decisions.jsonl`, which Git ignores. A valid run records the session, close, average and target. Rejected data and unexpected errors record a reason and no target.
+- **Issue and cause** — Yahoo Finance returned the 2026-12-22 bar without a close, so price validation failed. The error did not name the date.
+- **Solution** — Keep rejecting the series, because dropping the bar would present an older signal as current. The error now names the date. Rerun after Yahoo fills in the close.
+- **Verification** — `python -m pytest -q`: 37 passed. A real run at 07:48 UTC logged `rejected` for 2026-12-22. A real-data run with the clock set to 2026-12-22 08:00 UTC logged session 2026-12-21, close 731.48, average 731.8802 and target `CASH`.
+- **Remaining** — If Yahoo omits the latest bar entirely, the run uses the previous session without a warning. This must be fixed before any order.
+- **Next** — Add the stale-data check, then the one-share paper test.
 
 ### 2026-12-22 · Stage 1 SPY signal
 
