@@ -1,16 +1,16 @@
 # Simulated Trading System
 
-**Updated 2026-12-23** · **Manual run logs decisions without orders** · **Next milestone: one logged SPY paper order**
+**Updated 2026-12-23** · **Paper order script tested offline** · **Next milestone: one logged SPY paper order**
 
 Build a system that makes the same trading decisions in a backtest and an IBKR paper account. The first demonstration is one manual run. The final demonstration is five consecutive trading days of unattended operation with reconciliation records. Profitability is outside the acceptance criteria.
 
 ## Start here
 
-**Next task** — Prepare the one-share SPY paper test (Stage 1).
+**Next task** — Run the one-share SPY paper test (Stage 1).
 
-1. Define the initial position size and the CAD/USD treatment (see the open design questions) before the first order.
-2. Reuse `connect_paper` from the [connection check](check_connection.py) for account verification. It connects read-only, so order submission needs a separate, explicit path.
-3. For an authorized paper test, submit one SPY share and match it to one log entry.
+1. Preview with `python paper_order.py`. The project owner then sends the order with `python paper_order.py --submit` before 09:15 New York time or after the close.
+2. After the open on the same day, run `python paper_order.py --status` to match the fill to the log.
+3. Define the initial position size and the CAD/USD treatment (see the open design questions) before any strategy-sized order.
 
 ## What is verified
 
@@ -22,7 +22,7 @@ Build a system that makes the same trading decisions in a backtest and an IBKR p
 | Complete | The [connection check](check_connection.py) validates the account before and after connecting, redacts identifiers and always disconnects. 11 offline tests pass. |
 | Complete | Read-only paper Gateway access, account value and a delayed SPY quote (2026-12-22). |
 | Complete | [SPY daily closes](daily_bars.py) are downloaded from Yahoo Finance and validated, including against the NYSE calendar. 22 offline tests pass. |
-| Pending | A paper order and fill. |
+| In progress | The [one-share paper order](paper_order.py) passes 24 offline tests. No order has been sent and no fill is verified. |
 | Complete | The [SPY signal](strategy.py) compares the latest close with the 200-session simple moving average. All 7 [strategy tests](tests/test_strategy.py) pass. |
 | Complete | The [manual run](manual_run.py) logs one line per run and submits no orders. 7 offline tests pass. |
 | Pending | A backtest engine, an order ledger, CI and deployment. |
@@ -89,6 +89,15 @@ Day numbers refer to the manual, not elapsed time. Check a box only when its evi
 - [ ] The kill switch prevents submission.
 
 ## Development history
+
+### 2026-12-23 · Stage 1 one-share order script
+
+- **Change** — Added `paper_order.py` and `tests/test_paper_order.py`. The script previews by default and can only buy one SPY share, market on open. It checks the kill switch, session, log, paper account and IBKR order references before sending. `connect_paper` gained a `readonly` argument.
+- **Correction** — In `ib_async`, `readonly=True` only limits startup requests and does not block orders. `check_connection.py` is safe because it contains no order call.
+- **Retry rule** — The intent is logged before sending. Only a definite rejection may be retried. A crash or unclear result blocks a retry until it is checked in IBKR.
+- **Verification** — `python -m pytest -q`: 71 passed offline. No Gateway connection was made and no order was sent.
+- **Open risk** — IBKR lists "Auction" orders as unsupported in paper accounts and does not say whether market-on-open orders are affected. Orders are also expected to fail if "Read-Only API" is enabled in the Gateway. The one-share test will settle both.
+- **Next** — The project owner runs the preview and the paper test, suggested for 2026-12-28.
 
 ### 2026-12-23 · Stage 1 trading-calendar check
 

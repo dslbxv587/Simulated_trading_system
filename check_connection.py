@@ -35,13 +35,16 @@ def verify_accounts(expected, accounts):
         raise AccountCheckError("The Gateway account does not match IB_ACCOUNT.")
 
 
-def connect_paper(ib, host, port, account):
-    """Connect read-only and return only if the paper account is verified."""
+def connect_paper(ib, host, port, account, readonly=True):
+    """Connect and return only if the paper account is verified.
+
+    `readonly` limits what ib_async requests at startup. It does not block orders.
+    """
     account = require_paper_config(account)
     try:
         # Fetch nothing at startup, so no account data is read before the check.
         ib.connect(
-            host, port, clientId=CLIENT_ID, readonly=True, fetchFields=StartupFetch(0)
+            host, port, clientId=CLIENT_ID, readonly=readonly, fetchFields=StartupFetch(0)
         )
         verify_accounts(account, ib.managedAccounts())
     except BaseException:
@@ -61,11 +64,16 @@ def is_price(value):
     return value is not None and math.isfinite(value) and value > 0
 
 
-def read_spy_quote(ib):
-    """Return (price, field, data type, time); uses delayed data if not subscribed."""
+def spy_contract(ib):
     contract = Stock("SPY", "SMART", "USD", primaryExchange="ARCA")
     if not all(ib.qualifyContracts(contract)):
         raise RuntimeError("The SPY contract could not be resolved.")
+    return contract
+
+
+def read_spy_quote(ib):
+    """Return (price, field, data type, time); uses delayed data if not subscribed."""
+    contract = spy_contract(ib)
     ib.reqMarketDataType(3)
     ticker = ib.reqMktData(contract)
     try:
