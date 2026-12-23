@@ -2,11 +2,18 @@
 
 from datetime import datetime
 
+import exchange_calendars
 import pandas as pd
 import pytest
 
 import daily_bars
-from daily_bars import MARKET_TIMEZONE, PriceDataError, completed_closes, validate_closes
+from daily_bars import (
+    MARKET_TIMEZONE,
+    PriceDataError,
+    completed_closes,
+    validate_closes,
+    validate_sessions,
+)
 
 
 def make_closes(count=200, end="2026-12-21"):
@@ -41,7 +48,7 @@ def test_too_few_sessions_are_rejected():
 def test_invalid_prices_are_rejected(bad):
     closes = make_closes()
     closes.iloc[50] = bad
-    with pytest.raises(PriceDataError):
+    with pytest.raises(PriceDataError, match=f"{closes.index[50]:%Y-%m-%d}"):
         validate_closes(closes)
 
 
@@ -64,3 +71,64 @@ def test_empty_download_is_rejected(monkeypatch):
     monkeypatch.setattr(daily_bars.yf, "Ticker", EmptyTicker)
     with pytest.raises(PriceDataError):
         daily_bars.fetch_spy_closes()
+
+
+START = "2026-01-02"
+
+
+def make_session_closes(end):
+    sessions = exchange_calendars.get_calendar("XNYS").sessions_in_range(START, end)
+    return pd.Series(100.0, index=sessions.tz_localize(MARKET_TIMEZONE))
+
+
+def new_york(day, hour):
+    return datetime(2026, 12, day, hour, tzinfo=MARKET_TIMEZONE)
+
+
+@pytest.mark.parametrize(
+    ("now", "last_session"),
+    [
+        (new_york(22, 12), "2026-12-21"),
+        (new_york(22, 17), "2026-12-22"),
+        (new_york(20, 12), "2026-12-18"),
+        (new_york(24, 17), "2026-12-24"),
+        (new_york(25, 18), "2026-12-24"),
+        (new_york(28, 9), "2026-12-24"),
+    ],
+    ids=["intraday", "after-close", "weekend", "early-close", "holiday", "after-holiday"],
+)
+def test_current_data_passes(now, last_session):
+    validate_sessions(make_session_closes(last_session), START, now)
+
+
+def test_absent_latest_bar_is_rejected():
+    with pytest.raises(PriceDataError, match="latest 2026-12-22"):
+        validate_sessions(make_session_closes("2026-12-21"), START, new_york(22, 17))
+
+
+def test_gap_in_history_is_rejected():
+    closes = make_session_closes("2026-12-21")
+    with pytest.raises(PriceDataError, match=f"{closes.index[50]:%Y-%m-%d}"):
+        validate_sessions(closes.drop(closes.index[50]), START, new_york(22, 12))
+
+
+def test_bar_on_a_holiday_is_rejected():
+    closes = make_session_closes("2026-12-24")
+    closes[pd.Timestamp("2026-12-25", tz=MARKET_TIMEZONE)] = 100.0
+    with pytest.raises(PriceDataError, match="2026-12-25"):
+        validate_sessions(closes, START, new_york(25, 18))
+
+
+def test_fetch_rejects_an_absent_latest_bar(monkeypatch):
+    class StaleTicker:
+        def __init__(self, symbol):
+            pass
+
+        def history(self, **kwargs):
+            return pd.DataFrame({"Close": make_session_closes("2026-12-21")})
+
+    monkeypatch.setattr(daily_bars.yf, "Ticker", StaleTicker)
+    monkeypatch.setattr(daily_bars, "HISTORY_START", START)
+    assert len(daily_bars.fetch_spy_closes(new_york(22, 12))) >= 200
+    with pytest.raises(PriceDataError, match="latest 2026-12-22"):
+        daily_bars.fetch_spy_closes(new_york(22, 17))
